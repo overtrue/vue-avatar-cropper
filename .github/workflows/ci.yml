@@ -47,6 +47,10 @@ jobs:
       - name: Build and lint (Yarn)
         if: matrix.manager == 'yarn'
         run: npx --yes --package=yarn@1.22.22 -- yarn test
+      - name: Browser behavior regression (local HTTP only)
+        run: |
+          NODE_ENV=development ./node_modules/.bin/rollup -c
+          python3 tests/browser.py
       - name: Verify package contents and lockfiles
         run: |
           test -s dist/avatar-cropper.esm.js
