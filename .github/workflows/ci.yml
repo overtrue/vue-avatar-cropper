@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [master, 'maintenance/**']
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
+        manager: [npm, yarn]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Install from committed npm lockfile
+        if: matrix.manager == 'npm'
+        run: npm ci
+      - name: Install from committed Yarn lockfile
+        if: matrix.manager == 'yarn'
+        run: npx --yes --package=yarn@1.22.22 -- yarn install --frozen-lockfile --non-interactive
+      - name: Build and lint (npm)
+        if: matrix.manager == 'npm'
+        run: npm test
+      - name: Build and lint (Yarn)
+        if: matrix.manager == 'yarn'
+        run: npx --yes --package=yarn@1.22.22 -- yarn test
+      - name: Verify package contents and lockfiles
+        run: |
+          test -s dist/avatar-cropper.esm.js
+          test -s dist/avatar-cropper.umd.js
+          git diff --exit-code -- package.json package-lock.json yarn.lock
+          npm pack --dry-run --ignore-scripts
+      - name: Audit production dependencies (npm)
+        if: matrix.manager == 'npm'
+        run: npm audit --omit=dev
+      - name: Audit all dependencies (npm)
+        if: matrix.manager == 'npm'
+        run: npm audit
+      - name: Audit production dependencies (Yarn)
+        if: matrix.manager == 'yarn'
+        run: npx --yes --package=yarn@1.22.22 -- yarn audit --groups dependencies
+      - name: Audit all dependencies (Yarn)
+        if: matrix.manager == 'yarn'
+        run: npx --yes --package=yarn@1.22.22 -- yarn audit
