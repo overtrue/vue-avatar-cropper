@@ -1,45 +1,142 @@
 name: Publish Package
 
 on:
-  # Triggers the workflow on push or pull request events but only for the master branch
-  push:
-    branches: [ master ]
-
-  pull_request:
-    branches: [ master ]
-
-  # Allows you to run this workflow manually from the Actions tab
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      dry_run:
+        description: Build and verify a package without publishing
+        type: boolean
+        default: false
+    secrets:
+      NPM_AUTH_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
-  build:
-    # This will only trigger the job on push, workflow_dispatch and on pull_request only if the pull request was merged, else it will skip the job
-    if: github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true)
-
+  publish:
+    # A workflow_run can access secrets: never release a PR/fork or a maintenance branch.
+    if: >-
+      inputs.dry_run == true ||
+      (github.repository == 'overtrue/vue-avatar-cropper' &&
+      ((github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'master' &&
+      github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')))
     runs-on: ubuntu-latest
-
+    timeout-minutes: 20
+    concurrency:
+      group: ${{ inputs.dry_run == true && format('npm-dry-run-{0}', github.run_id) || 'npm-publish' }}
+      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v2
-
-      - uses: EndBug/version-check@v1
-        id: check
+      - uses: actions/checkout@v6
         with:
-          diff-search: true
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: actions/setup-node@v2
-        if: steps.check.outputs.changed == 'true'
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
         with:
-          node-version: 12
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
 
-      - run: yarn install
-        if: steps.check.outputs.changed == 'true'
+      - name: Verify the current master commit and successful push CI
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          sha="$(git rev-parse HEAD)"
+          test "$sha" = "$(git ls-remote origin refs/heads/master | cut -f1)"
+          count="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" -f branch=master -f event=push -f head_sha="$sha" -f status=success --jq '.workflow_runs | length')"
+          test "$count" -gt 0
 
-      - run: yarn run build
-        if: steps.check.outputs.changed == 'true'
+      - name: Check whether the stable package version is new
+        id: version
+        if: inputs.dry_run != true
+        shell: bash
+        run: |
+          npm view vue-avatar-cropper versions --json > "$RUNNER_TEMP/release-versions.json"
+          npm view vue-avatar-cropper dist-tags.latest --json > "$RUNNER_TEMP/release-latest.json"
+          node <<'NODE'
+          const fs = require('node:fs');
+          const pkg = require('./package.json');
+          const versions = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/release-versions.json'));
+          const latest = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/release-latest.json'));
+          const stable = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+          if (pkg.name !== 'vue-avatar-cropper' || !Array.isArray(versions) ||
+              !stable.test(pkg.version) || typeof latest !== 'string' || !stable.test(latest)) {
+            throw new Error('Unexpected package or registry version metadata');
+          }
+          const exists = versions.includes(pkg.version);
+          if (!exists) {
+            const a = pkg.version.split('.').map(BigInt);
+            const b = latest.split('.').map(BigInt);
+            const first = a.findIndex((part, i) => part !== b[i]);
+            if (first < 0 || a[first] < b[first]) throw new Error('Refusing to move latest backwards');
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'needed=' + String(!exists) + '\n');
+          console.log(exists ? 'Version already exists; nothing to publish' : 'New stable version: ' + pkg.version);
+          NODE
 
-      - uses: JS-DevTools/npm-publish@v1
-        if: steps.check.outputs.changed == 'true'
-        with:
-          token: ${{ secrets.NPM_AUTH_TOKEN }}
-          access: public
+      - name: Frozen npm install, build, lint and audit
+        if: inputs.dry_run == true || steps.version.outputs.needed == 'true'
+        shell: bash
+        run: |
+          lock_dir="$(mktemp -d)"
+          mv yarn.lock "$lock_dir/yarn.lock"
+          trap 'mv "$lock_dir/yarn.lock" yarn.lock; rmdir "$lock_dir"' EXIT
+          npm ci
+          test ! -e yarn.lock
+          npm test
+          npm audit --omit=dev
+          npm audit
+          git diff --exit-code -- package.json package-lock.json
+
+      - name: Build and verify the exact npm tarball
+        id: pack
+        if: inputs.dry_run == true || steps.version.outputs.needed == 'true'
+        shell: bash
+        run: |
+          git diff --exit-code -- package.json package-lock.json yarn.lock
+          test -s dist/avatar-cropper.esm.js
+          test -s dist/avatar-cropper.umd.js
+          grep -q '@license mime (MIT)' dist/avatar-cropper.esm.js
+          grep -q '@license mime (MIT)' dist/avatar-cropper.umd.js
+          python3 tests/browser.py --bundle production-umd
+          node tests/package-exports.mjs
+          scratch="$(mktemp -d)"
+          npm pack --ignore-scripts --pack-destination "$scratch"
+          tarballs=("$scratch"/*.tgz)
+          test "${#tarballs[@]}" -eq 1
+          test -f "${tarballs[0]}"
+          mkdir "$scratch/consumer"
+          cp tests/package-exports.mjs "$scratch/consumer/"
+          (
+            cd "$scratch/consumer"
+            npm init -y
+            npm install --ignore-scripts --no-fund --no-audit "${tarballs[0]}"
+            node package-exports.mjs
+            npm audit --omit=dev
+          )
+          git diff --exit-code -- package.json package-lock.json yarn.lock
+          echo "tarball=${tarballs[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish verified tarball
+        if: inputs.dry_run != true && steps.version.outputs.needed == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/master | cut -f1)"
+          test -n "$NODE_AUTH_TOKEN"
+          npm publish "$TARBALL" --ignore-scripts --access public --tag latest
