@@ -13,9 +13,10 @@ const outFilename = (infix) => `./dist/avatar-cropper.${infix}.js`
 const production =
   process.env.NODE_ENV === 'production' && !process.env.ROLLUP_WATCH
 
+// Process the Cropper stylesheet with PostCSS instead of emitting a CSS
+// import/require in the JavaScript entry points (Node cannot load CSS).
 const external = Object.keys(pkg.dependencies || {}).concat([
   'vue',
-  'cropperjs/dist/cropper.css',
   'mime/lite',
 ])
 
@@ -50,12 +51,8 @@ if (production) {
       name,
       plugins: [
         getBabelOutputPlugin({
-          presets: ['@babel/env'],
-          plugins: [
-              '@babel/transform-runtime',
-              '@babel/transform-regenerator',
-              '@babel/transform-async-to-generator',
-          ],
+          // Preserve ESM and inline helpers without a runtime dependency.
+          presets: [['@babel/env', { modules: false }]],
         }),
         terser({ output: { ecma: 6 } }),
       ],
@@ -66,6 +63,9 @@ if (production) {
       format: 'umd',
       name,
       exports: 'default',
+      // mime v4 is ESM; require() returns its module namespace in modern Node.
+      // Also preserve the plain mime object provided by browser globals.
+      interop: (id) => id === 'mime/lite' ? 'auto' : 'default',
       plugins: [
         // Preserve Rollup's UMD wrapper and explicit browser globals.
         // Inline Babel helpers instead of introducing runtime require() calls.
