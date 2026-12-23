@@ -1,4 +1,4 @@
-name: Generate Dart Sass lockfile candidates
+name: Transfer verified lockfile candidates
 
 on:
   push:
@@ -7,91 +7,33 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  generate:
+  transfer:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        node: ['22', '24']
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
         with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
+          name: dart-sass-lockfile-candidates-node-22
+          path: npm-candidate
+          github-token: ${{ github.token }}
+          run-id: 51288663216
+      - uses: actions/download-artifact@v4
         with:
-          node-version: ${{ matrix.node }}
-          package-manager-cache: false
-      - name: Generate npm lockfile
-        run: npm update --package-lock-only --ignore-scripts
-      - name: Record npm candidate integrity
-        run: sha256sum package.json package-lock.json | tee SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dart-sass-lockfile-candidates-node-${{ matrix.node }}
-          path: |
-            package.json
-            package-lock.json
-            SHA256SUMS
-          if-no-files-found: error
-          retention-days: 7
-      - name: Clean npm install and build/lint
+          name: dart-sass-yarn-candidate-node-22
+          path: yarn-candidate
+          github-token: ${{ github.token }}
+          run-id: 51288663216
+      - name: Verify and export public lockfiles for Git blob import
+        shell: bash
         run: |
-          npm ci
-          npm ls cssnano --all
-          npm test
-          test -s dist/avatar-cropper.esm.js
-          test -s dist/avatar-cropper.umd.js
-      - name: Audit production dependencies
-        if: always()
-        run: npm audit --omit=dev
-      - name: Audit all dependencies
-        if: always()
-        run: npm audit
-
-  yarn-candidate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        node: ['22', '24']
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ matrix.node }}
-          package-manager-cache: false
-      - name: Preserve invalid original lockfile and regenerate candidate
-        run: |
-          mv yarn.lock "$RUNNER_TEMP/original-yarn.lock"
-          npx --yes --package=yarn@1.22.22 -- yarn install --ignore-scripts --non-interactive
-          sha256sum package.json yarn.lock | tee SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dart-sass-yarn-candidate-node-${{ matrix.node }}
-          path: |
-            package.json
-            yarn.lock
-            SHA256SUMS
-          if-no-files-found: error
-          retention-days: 7
-      - name: Clean Yarn install and build/lint
-        run: |
-          rm -rf node_modules
-          npx --yes --package=yarn@1.22.22 -- yarn install --frozen-lockfile --non-interactive
-          npx --yes --package=yarn@1.22.22 -- yarn why cssnano
-          npx --yes --package=yarn@1.22.22 -- yarn test
-          test -s dist/avatar-cropper.esm.js
-          test -s dist/avatar-cropper.umd.js
-
-      - name: Audit Yarn production dependencies
-        if: always()
-        run: npx --yes --package=yarn@1.22.22 -- yarn audit --groups dependencies
-      - name: Audit all Yarn dependencies
-        if: always()
-        run: npx --yes --package=yarn@1.22.22 -- yarn audit
+          set -euo pipefail
+          echo '2e4ec94a939c23a3a3371e4457211102b4464a2e4049ef7a634398b13f148b3c  npm-candidate/package-lock.json' | sha256sum -c -
+          echo '0e12fe8e036d2abc4d2ea19c1807e70d8bb58df3230eca9f298d17fba7822ac5  yarn-candidate/yarn.lock' | sha256sum -c -
+          echo '0942894e91cd8d1555a4e770bc9416ddef14901bfec92c16c367ff00e9648385  npm-candidate/package.json' | sha256sum -c -
+          cmp npm-candidate/package.json yarn-candidate/package.json
+          for f in npm-candidate/package-lock.json yarn-candidate/yarn.lock; do
+            base64 -w 768 "$f" | sed "s|^|LOCKDATA $(basename "$f") |"
+          done
