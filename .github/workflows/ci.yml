@@ -77,3 +77,23 @@ jobs:
 
       - name: Verify documented package exports (Node consumers)
         run: node tests/package-exports.mjs
+
+      - name: Install and test the packed package in an isolated consumer
+        shell: bash
+        run: |
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          npm pack --ignore-scripts --pack-destination "$scratch"
+          tarballs=("$scratch"/*.tgz)
+          test "${#tarballs[@]}" -eq 1
+          test -f "${tarballs[0]}"
+          mkdir "$scratch/consumer"
+          cp tests/package-exports.mjs "$scratch/consumer/"
+          (
+            cd "$scratch/consumer"
+            npm init -y
+            npm install --ignore-scripts --no-fund --no-audit "${tarballs[0]}"
+            node package-exports.mjs
+            npm audit --omit=dev
+          )
+          git diff --exit-code -- package.json package-lock.json yarn.lock
