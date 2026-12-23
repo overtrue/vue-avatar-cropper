@@ -1,4 +1,5 @@
-"""Run the real development browser bundle against a local HTTP fixture."""
+"""Run real browser bundles against a local HTTP fixture."""
+import argparse
 import functools
 import http.server
 import json
@@ -60,6 +61,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bundle", choices=["development", "production-umd"], default="development")
+    args = parser.parse_args()
     chrome = shutil.which("google-chrome") or shutil.which("chromium")
     if not chrome:
         raise SystemExit("Chrome/Chromium is required for the browser smoke test")
@@ -72,7 +76,7 @@ def main():
                 chrome, "--headless", "--disable-dev-shm-usage",
                 "--no-first-run", "--no-default-browser-check",
                 "--user-data-dir=" + profile,
-                f"http://127.0.0.1:{server.server_port}/tests/browser.html",
+                f"http://127.0.0.1:{server.server_port}/tests/browser.html?bundle={args.bundle}",
             ], stdout=log, stderr=log)
             try:
                 if not finished.wait(60):

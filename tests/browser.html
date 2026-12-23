@@ -23,13 +23,15 @@ const waitFor = async (predicate, message) => {
 }
 try {
   window.mime = (await import('/mime-entry')).default
+  const bundle = new URLSearchParams(location.search).get('bundle') || 'development'
   await new Promise((resolve, reject) => {
     const script = document.createElement('script')
-    script.src = '/dev/avatar-cropper.js'
+    script.src = bundle === 'production-umd' ? '/dist/avatar-cropper.umd.js' : '/dev/avatar-cropper.js'
     script.onload = resolve
     script.onerror = reject
     document.head.append(script)
   })
+  assert(window.AvatarCropper && typeof window.AvatarCropper.install === 'function', 'Documented AvatarCropper global/plugin missing for ' + bundle)
   const canvas = document.createElement('canvas')
   canvas.width = 80
   canvas.height = 60
@@ -99,7 +101,7 @@ try {
   assert(image.width === 32 && image.height === 32, 'Unexpected cropped dimensions')
   image.close()
   assert(!document.querySelector('.avatar-cropper-overlay'), 'Submit did not close overlay')
-  await report({ ok: true, checks: ['v-model', 'cropper ready', 'overlay styles', 'cancel', 'invalid MIME', 'multipart upload', 'event order', 'filename', '32x32 crop'] })
+  await report({ ok: true, bundle, checks: ['v-model', 'cropper ready', 'overlay styles', 'cancel', 'invalid MIME', 'multipart upload', 'event order', 'filename', '32x32 crop'] })
 } catch (error) {
   await report({ ok: false, error: String(error?.stack || error) })
 }

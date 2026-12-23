@@ -71,3 +71,6 @@ jobs:
         run: npx --yes --package=yarn@1.22.22 -- yarn audit
       - name: Verify lockfiles remain unchanged after audits
         run: git diff --exit-code -- package.json package-lock.json yarn.lock
+
+      - name: Production UMD browser regression (local HTTP only)
+        run: python3 tests/browser.py --bundle production-umd
