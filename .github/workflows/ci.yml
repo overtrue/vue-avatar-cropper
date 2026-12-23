@@ -187,3 +187,12 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund vue@3.2.21 "${tarballs[0]}"
           npm ls --depth=0
           node -e "var a = require('assert'); var p = require('vue-avatar-cropper'); a.strictEqual(require('vue/package.json').version, '3.2.21'); a.strictEqual(typeof p.install, 'function'); a.strictEqual(p.methods.getFilename.call({fileName: 'avatar.original.png'}, {type: 'image/png'}), 'avatar.original.png');"
+
+  release-dry-run:
+    name: Release package dry run (no credentials)
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/publish.yml
+    with:
+      dry_run: true
