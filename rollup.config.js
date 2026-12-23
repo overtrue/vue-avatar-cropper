@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs'
+import { dirname, resolve } from 'path'
 import { getBabelOutputPlugin } from '@rollup/plugin-babel'
 import vue from 'rollup-plugin-vue'
 import postcss from 'rollup-plugin-postcss'
@@ -15,10 +17,19 @@ const production =
 
 // Process the Cropper stylesheet with PostCSS instead of emitting a CSS
 // import/require in the JavaScript entry points (Node cannot load CSS).
-const external = Object.keys(pkg.dependencies || {}).concat([
-  'vue',
-  'mime/lite',
-])
+// Production bundles need synchronous MIME lookup even on Node versions
+// without require(ESM). Resolve the already-installed lite entry and let
+// Rollup include its relative imports. Keep development globals unchanged.
+const external = Object.keys(pkg.dependencies || {})
+  .filter((id) => !production || id !== 'mime')
+  .concat(production ? ['vue'] : ['vue', 'mime/lite'])
+
+const mimeEntry = production ? require.resolve('mime/lite') : null
+const mimeLicense = production
+  ? '/*! @license mime (MIT)\n' +
+    readFileSync(resolve(dirname(mimeEntry), '../../LICENSE'), 'utf8').trim() +
+    '\n*/'
+  : ''
 
 const globals = {
   cropperjs: 'Cropper',
@@ -33,6 +44,7 @@ const plugins = [
     resolveId(id) {
       // PostCSS transforms CSS but does not resolve bare module specifiers.
       if (id === 'cropperjs/dist/cropper.css') return require.resolve(id)
+      if (production && id === 'mime/lite') return mimeEntry
       return null
     },
   },
@@ -57,12 +69,13 @@ if (production) {
       file: outFilename('esm'),
       format: 'esm',
       name,
+      banner: mimeLicense,
       plugins: [
         getBabelOutputPlugin({
           // Preserve ESM and inline helpers without a runtime dependency.
           presets: [['@babel/env', { modules: false }]],
         }),
-        terser({ output: { ecma: 6 } }),
+        terser({ output: { ecma: 6, comments: /@license/ } }),
       ],
       globals,
     },
@@ -71,9 +84,7 @@ if (production) {
       format: 'umd',
       name,
       exports: 'default',
-      // mime v4 is ESM; require() returns its module namespace in modern Node.
-      // Also preserve the plain mime object provided by browser globals.
-      interop: (id) => id === 'mime/lite' ? 'auto' : 'default',
+      banner: mimeLicense,
       plugins: [
         // Preserve Rollup's UMD wrapper and explicit browser globals.
         // Inline Babel helpers instead of introducing runtime require() calls.
@@ -81,7 +92,7 @@ if (production) {
           allowAllFormats: true,
           presets: [['@babel/env', { modules: false }]],
         }),
-        terser({ output: { ecma: 5 } }),
+        terser({ output: { ecma: 5, comments: /@license/ } }),
       ],
       globals,
     },

@@ -55,6 +55,8 @@ jobs:
         run: |
           test -s dist/avatar-cropper.esm.js
           test -s dist/avatar-cropper.umd.js
+          grep -q '@license mime (MIT)' dist/avatar-cropper.esm.js
+          grep -q '@license mime (MIT)' dist/avatar-cropper.umd.js
           git diff --exit-code -- package.json package-lock.json yarn.lock
           npm pack --dry-run --ignore-scripts
       - name: Audit production dependencies (npm)
@@ -157,7 +159,7 @@ jobs:
         run: |
           node --version
           scratch="$RUNNER_TEMP/avatar-consumers"
-          probe="var p = require('vue-avatar-cropper'); require('assert').strictEqual(typeof p.install, 'function');"
+          probe="var p = require('vue-avatar-cropper'); var a = require('assert'); a.strictEqual(typeof p.install, 'function'); a.strictEqual(p.methods.getFilename.call({fileName: 'avatar.original.png'}, {type: 'image/png'}), 'avatar.original.png');"
           baseline=0
           baseline_with_babel=0
           candidate=0

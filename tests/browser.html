@@ -21,8 +21,8 @@ const waitFor = async (predicate, message) => {
   throw new Error(message)
 }
 try {
-  window.mime = (await import('/mime-entry')).default
   const bundle = new URLSearchParams(location.search).get('bundle') || 'development'
+  if (bundle === 'development') window.mime = (await import('/mime-entry')).default
   await new Promise((resolve, reject) => {
     const script = document.createElement('script')
     script.src = bundle === 'production-umd' ? '/dist/avatar-cropper.umd.js' : '/dev/avatar-cropper.js'

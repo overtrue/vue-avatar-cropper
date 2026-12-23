@@ -47,7 +47,7 @@ Pintura supports setting crop aspect ratios, resizing, rotating, cropping, flipp
 
 ### Browsers
 
-1. Include the link to AvatarCropper in `<head>` alongside [Vue.js](https://www.npmjs.com/package/vue), [Cropper.js](https://www.npmjs.com/package/cropperjs) and [Mime](https://www.npmjs.com/package/mime):
+1. Include the link to AvatarCropper in `<head>` alongside [Vue.js](https://www.npmjs.com/package/vue), [Cropper.js](https://www.npmjs.com/package/cropperjs):
 
    ```html
    <link
@@ -57,7 +57,6 @@ Pintura supports setting crop aspect ratios, resizing, rotating, cropping, flipp
    <script src="https://unpkg.com/cropperjs@1.5.12/dist/cropper.js"></script>
    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
    <script src="https://unpkg.com/vue-avatar-cropper/dist/avatar-cropper.umd.js"></script>
-   <script src="https://wzrd.in/standalone/mime%2flite@latest"></script>
    ```
 
 2. Add a trigger button and `<avatar-cropper>` to mount the component:
