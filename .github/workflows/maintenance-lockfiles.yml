@@ -21,7 +21,7 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - name: Generate npm lockfile
-        run: npm install --package-lock-only --ignore-scripts
+        run: npm update --package-lock-only --ignore-scripts
       - name: Record npm candidate integrity
         run: sha256sum package.json package-lock.json | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
