@@ -12,7 +12,7 @@
       "impliedStrict": false
     }
   },
-  "ignorePatterns": ["dist/", "dev/vue-avatar-cropper.js"],
+  "ignorePatterns": ["dist/", "dev/avatar-cropper.js", "dev/mimelite.js"],
   "plugins": ["vue"],
   "rules": {
     "semi": ["error", "never"],
