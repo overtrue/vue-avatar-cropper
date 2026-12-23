@@ -12,13 +12,17 @@ jobs:
   generate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: ${{ matrix.node }}
           package-manager-cache: false
       - name: Generate npm lockfile
         run: npm update --package-lock-only --ignore-scripts
@@ -26,7 +30,7 @@ jobs:
         run: sha256sum package.json package-lock.json | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: dart-sass-lockfile-candidates
+          name: dart-sass-lockfile-candidates-node-${{ matrix.node }}
           path: |
             package.json
             package-lock.json
@@ -36,6 +40,7 @@ jobs:
       - name: Clean npm install and build/lint
         run: |
           npm ci
+          npm ls cssnano --all
           npm test
           test -s dist/avatar-cropper.esm.js
           test -s dist/avatar-cropper.umd.js
@@ -49,13 +54,17 @@ jobs:
   yarn-candidate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: ${{ matrix.node }}
           package-manager-cache: false
       - name: Preserve invalid original lockfile and regenerate candidate
         run: |
@@ -64,7 +73,7 @@ jobs:
           sha256sum package.json yarn.lock | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: dart-sass-yarn-candidate
+          name: dart-sass-yarn-candidate-node-${{ matrix.node }}
           path: |
             package.json
             yarn.lock
@@ -75,6 +84,14 @@ jobs:
         run: |
           rm -rf node_modules
           npx --yes --package=yarn@1.22.22 -- yarn install --frozen-lockfile --non-interactive
+          npx --yes --package=yarn@1.22.22 -- yarn why cssnano
           npx --yes --package=yarn@1.22.22 -- yarn test
           test -s dist/avatar-cropper.esm.js
           test -s dist/avatar-cropper.umd.js
+
+      - name: Audit Yarn production dependencies
+        if: always()
+        run: npx --yes --package=yarn@1.22.22 -- yarn audit --groups dependencies
+      - name: Audit all Yarn dependencies
+        if: always()
+        run: npx --yes --package=yarn@1.22.22 -- yarn audit
