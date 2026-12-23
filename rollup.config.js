@@ -63,16 +63,15 @@ if (production) {
     },
     {
       file: outFilename('umd'),
-      format: 'esm',
+      format: 'umd',
       name,
+      exports: 'default',
       plugins: [
+        // Preserve Rollup's UMD wrapper and explicit browser globals.
+        // Inline Babel helpers instead of introducing runtime require() calls.
         getBabelOutputPlugin({
-          presets: [['@babel/env', { modules: 'umd' }]],
-          plugins: [
-                '@babel/transform-runtime',
-                '@babel/transform-regenerator',
-                '@babel/transform-async-to-generator',
-            ],
+          allowAllFormats: true,
+          presets: [['@babel/env', { modules: false }]],
         }),
         terser({ output: { ecma: 5 } }),
       ],
