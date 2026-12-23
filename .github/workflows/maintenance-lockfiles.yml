@@ -1,0 +1,50 @@
+name: Generate Dart Sass lockfile candidates
+
+on:
+  push:
+    branches:
+      - maintenance/dart-sass-toolchain
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Generate npm lockfile
+        run: npm install --package-lock-only --ignore-scripts
+      - name: Generate Yarn Classic lockfile
+        run: npx --yes --package=yarn@1.22.22 -- yarn install --ignore-scripts --non-interactive
+      - name: Record candidate integrity
+        run: sha256sum package.json package-lock.json yarn.lock | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dart-sass-lockfile-candidates
+          path: |
+            package.json
+            package-lock.json
+            yarn.lock
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+      - name: Clean npm install and build/lint
+        run: |
+          npm ci
+          npm test
+          test -s dist/avatar-cropper.esm.js
+          test -s dist/avatar-cropper.umd.js
+      - name: Audit production dependencies
+        if: always()
+        run: npm audit --omit=dev
+      - name: Audit all dependencies
+        if: always()
+        run: npm audit
