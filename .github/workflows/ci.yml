@@ -28,7 +28,16 @@ jobs:
           package-manager-cache: false
       - name: Install from committed npm lockfile
         if: matrix.manager == 'npm'
-        run: npm ci
+        run: |
+          # npm can rewrite an existing Yarn v1 lockfile even during npm ci.
+          # Validate the npm dependency graph in isolation; the Yarn jobs
+          # independently validate the original Yarn lockfile.
+          lock_dir="$(mktemp -d)"
+          mv yarn.lock "$lock_dir/yarn.lock"
+          trap 'mv "$lock_dir/yarn.lock" yarn.lock; rmdir "$lock_dir"' EXIT
+          npm ci
+          test ! -e yarn.lock
+          git diff --exit-code -- package.json package-lock.json
       - name: Install from committed Yarn lockfile
         if: matrix.manager == 'yarn'
         run: npx --yes --package=yarn@1.22.22 -- yarn install --frozen-lockfile --non-interactive
@@ -56,3 +65,5 @@ jobs:
       - name: Audit all dependencies (Yarn)
         if: matrix.manager == 'yarn'
         run: npx --yes --package=yarn@1.22.22 -- yarn audit
+      - name: Verify lockfiles remain unchanged after audits
+        run: git diff --exit-code -- package.json package-lock.json yarn.lock
