@@ -56,16 +56,15 @@ jobs:
         run: |
           sha="$(git rev-parse HEAD)"
           test "$sha" = "$(git ls-remote origin refs/heads/master | cut -f1)"
-          count="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" -f branch=master -f event=push -f head_sha="$sha" -f status=success --jq '.workflow_runs | length')"
-          test "$count" -gt 0
+          ci_status="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" -f branch=master -f event=push -f head_sha="$sha" --jq '.workflow_runs[0] | [.status, .conclusion] | join(":")')"
+          test "$ci_status" = "completed:success"
 
       - name: Check whether the stable package version is new
         id: version
-        if: inputs.dry_run != true
         shell: bash
         run: |
-          npm view vue-avatar-cropper versions --json > "$RUNNER_TEMP/release-versions.json"
-          npm view vue-avatar-cropper dist-tags.latest --json > "$RUNNER_TEMP/release-latest.json"
+          npm view vue-avatar-cropper versions --json --registry=https://registry.npmjs.org > "$RUNNER_TEMP/release-versions.json"
+          npm view vue-avatar-cropper dist-tags.latest --json --registry=https://registry.npmjs.org > "$RUNNER_TEMP/release-latest.json"
           node <<'NODE'
           const fs = require('node:fs');
           const pkg = require('./package.json');
