@@ -28,6 +28,14 @@ const globals = {
 
 const output = []
 const plugins = [
+  {
+    name: 'resolve-cropper-stylesheet',
+    resolveId(id) {
+      // PostCSS transforms CSS but does not resolve bare module specifiers.
+      if (id === 'cropperjs/dist/cropper.css') return require.resolve(id)
+      return null
+    },
+  },
   vue({
     preprocessStyles: false,
     template: {
