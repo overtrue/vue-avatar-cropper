@@ -1,20 +1,15 @@
 name: Publish Package Manually Triggered
 
 on:
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v2
-      - uses: actions/setup-node@v2
-        with:
-          node-version: 12
-      - run: yarn install
-      - run: yarn run build
-      - uses: JS-DevTools/npm-publish@v1
-        with:
-          token: ${{ secrets.NPM_AUTH_TOKEN }}
-          access: public
+  publish:
+    if: github.repository == 'overtrue/vue-avatar-cropper' && github.ref == 'refs/heads/master'
+    uses: ./.github/workflows/publish.yml
+    secrets:
+      NPM_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN }}
