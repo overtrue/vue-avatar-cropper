@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['22', '24']
+        node: ['22', '24', '26']
         manager: [npm, yarn]
     steps:
       - uses: actions/checkout@v6
@@ -97,3 +97,63 @@ jobs:
             npm audit --omit=dev
           )
           git diff --exit-code -- package.json package-lock.json yarn.lock
+
+  historical-consumer:
+    name: Historical Node ${{ matrix.node }} consumer
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['10', '12', '14', '16', '18', '20']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Build and prepare published and candidate consumer packages
+        shell: bash
+        run: |
+          lock_dir="$(mktemp -d)"
+          mv yarn.lock "$lock_dir/yarn.lock"
+          trap 'mv "$lock_dir/yarn.lock" yarn.lock; rmdir "$lock_dir"' EXIT
+          npm ci
+          npm run build
+          scratch="$RUNNER_TEMP/avatar-consumers"
+          mkdir -p "$scratch/baseline" "$scratch/candidate"
+          npm pack --ignore-scripts --pack-destination "$scratch"
+          tarballs=("$scratch"/*.tgz)
+          test "${#tarballs[@]}" -eq 1
+          (
+            cd "$scratch/baseline"
+            npm init -y
+            npm install --ignore-scripts --no-fund --no-audit vue-avatar-cropper@6.1.1
+            npm ls --all
+          )
+          (
+            cd "$scratch/candidate"
+            npm init -y
+            npm install --ignore-scripts --no-fund --no-audit "${tarballs[0]}"
+            npm ls --all
+          )
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Compare actual CommonJS loading with the published version
+        shell: bash
+        run: |
+          node --version
+          scratch="$RUNNER_TEMP/avatar-consumers"
+          probe="var p = require('vue-avatar-cropper'); require('assert').strictEqual(typeof p.install, 'function');"
+          baseline=0
+          candidate=0
+          (cd "$scratch/baseline" && node -e "$probe") || baseline=$?
+          (cd "$scratch/candidate" && node -e "$probe") || candidate=$?
+          printf 'Published 6.1.1 exit: %s; candidate exit: %s\n' "$baseline" "$candidate"
+          # Expose existing failures as well as regressions; do not silently
+          # treat a failed declared-runtime compatibility check as success.
+          test "$candidate" -eq 0
