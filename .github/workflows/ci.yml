@@ -133,6 +133,15 @@ jobs:
             npm install --ignore-scripts --no-fund --no-audit vue-avatar-cropper@6.1.1
             npm ls --all
           )
+          # A clean published install fails before reaching its other imports.
+          # Keep that baseline intact and probe a separate consumer that already
+          # has Babel runtime, as many applications do.
+          cp -a "$scratch/baseline" "$scratch/baseline-with-babel"
+          (
+            cd "$scratch/baseline-with-babel"
+            npm install --ignore-scripts --no-fund --no-audit @babel/runtime@7
+            npm ls --all
+          )
           (
             cd "$scratch/candidate"
             npm init -y
@@ -150,10 +159,12 @@ jobs:
           scratch="$RUNNER_TEMP/avatar-consumers"
           probe="var p = require('vue-avatar-cropper'); require('assert').strictEqual(typeof p.install, 'function');"
           baseline=0
+          baseline_with_babel=0
           candidate=0
           (cd "$scratch/baseline" && node -e "$probe") || baseline=$?
+          (cd "$scratch/baseline-with-babel" && node -e "$probe") || baseline_with_babel=$?
           (cd "$scratch/candidate" && node -e "$probe") || candidate=$?
-          printf 'Published 6.1.1 exit: %s; candidate exit: %s\n' "$baseline" "$candidate"
+          printf 'Published 6.1.1 exit: %s; published with Babel runtime exit: %s; candidate exit: %s\n' "$baseline" "$baseline_with_babel" "$candidate"
           # Expose existing failures as well as regressions; do not silently
           # treat a failed declared-runtime compatibility check as success.
           test "$candidate" -eq 0
