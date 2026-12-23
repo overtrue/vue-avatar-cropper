@@ -170,3 +170,20 @@ jobs:
           # Expose existing failures as well as regressions; do not silently
           # treat a failed declared-runtime compatibility check as success.
           test "$candidate" -eq 0
+
+      - name: Install with the historical runtime's own npm
+        shell: bash
+        run: |
+          node --version
+          npm --version
+          scratch="$RUNNER_TEMP/avatar-consumers"
+          tarballs=("$scratch"/*.tgz)
+          test "${#tarballs[@]}" -eq 1
+          mkdir "$scratch/native-npm"
+          cd "$scratch/native-npm"
+          npm init -y
+          # npm 6 and older do not auto-install peer dependencies.
+          # Install the documented minimum Vue peer explicitly on every runtime.
+          npm install --ignore-scripts --no-audit --no-fund vue@3.2.21 "${tarballs[0]}"
+          npm ls --depth=0
+          node -e "var a = require('assert'); var p = require('vue-avatar-cropper'); a.strictEqual(require('vue/package.json').version, '3.2.21'); a.strictEqual(typeof p.install, 'function'); a.strictEqual(p.methods.getFilename.call({fileName: 'avatar.original.png'}, {type: 'image/png'}), 'avatar.original.png');"
