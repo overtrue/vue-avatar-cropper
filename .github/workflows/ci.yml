@@ -74,3 +74,6 @@ jobs:
 
       - name: Production UMD browser regression (local HTTP only)
         run: python3 tests/browser.py --bundle production-umd
+
+      - name: Verify documented package exports (Node consumers)
+        run: node tests/package-exports.mjs
