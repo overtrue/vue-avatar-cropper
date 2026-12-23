@@ -82,5 +82,13 @@
   "bugs": {
     "url": "https://github.com/overtrue/vue-avatar-cropper/issues"
   },
-  "homepage": "https://github.com/overtrue/vue-avatar-cropper#readme"
+  "homepage": "https://github.com/overtrue/vue-avatar-cropper#readme",
+  "overrides": {
+    "rollup-plugin-postcss": {
+      "cssnano": "^10.0.0"
+    }
+  },
+  "resolutions": {
+    "rollup-plugin-postcss/cssnano": "^10.0.0"
+  }
 }
