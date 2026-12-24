@@ -53,7 +53,8 @@ export default defineComponent({
     },
 
     file: {
-      type: File,
+      // Browser constructors are not present in every server-side runtime.
+      type: typeof File === 'undefined' ? null : File,
     },
 
     uploadHandler: {
@@ -83,9 +84,9 @@ export default defineComponent({
     },
 
     uploadFormData: {
-      type: FormData,
+      type: typeof FormData === 'undefined' ? null : FormData,
       default() {
-        return new FormData()
+        return typeof FormData === 'undefined' ? undefined : new FormData()
       },
     },
 

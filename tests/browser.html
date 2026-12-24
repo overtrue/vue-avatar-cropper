@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Avatar cropper browser regression</title>
+<div id="app"></div>
+<script src="/node_modules/vue/dist/vue.global.js"></script>
+<script src="/node_modules/cropperjs/dist/cropper.js"></script>
+<script type="module">
+const report = async (result) => {
+  await fetch('/result', { method: 'POST', body: JSON.stringify(result) })
+}
+const assert = (condition, message) => {
+  if (!condition) throw new Error(message)
+}
+const waitFor = async (predicate, message) => {
+  const deadline = Date.now() + 10000
+  while (Date.now() < deadline) {
+    if (predicate()) return
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  throw new Error(message)
+}
+try {
+  const bundle = new URLSearchParams(location.search).get('bundle') || 'development'
+  if (bundle === 'development') window.mime = (await import('/mime-entry')).default
+  await new Promise((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = bundle === 'production-umd' ? '/dist/avatar-cropper.umd.js' : '/dev/avatar-cropper.js'
+    script.onload = resolve
+    script.onerror = reject
+    document.head.append(script)
+  })
+  assert(window.AvatarCropper && typeof window.AvatarCropper.install === 'function', 'Documented AvatarCropper global/plugin missing for ' + bundle)
+  const canvas = document.createElement('canvas')
+  canvas.width = 80
+  canvas.height = 60
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = 'red'
+  ctx.fillRect(0, 0, 80, 60)
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+  const goodFile = new File([blob], 'avatar.original.png', { type: 'image/png' })
+  const events = []
+  let uploaded
+  let error
+  const state = Vue.reactive({ show: false, file: goodFile, uploadUrl: location.origin + '/upload' })
+  const extra = new FormData()
+  extra.append('purpose', 'avatar')
+  const app = Vue.createApp({
+    render() {
+      return Vue.h(window.AvatarCropper, {
+        ref: 'cropper',
+        modelValue: state.show,
+        'onUpdate:modelValue': value => { state.show = value },
+        file: state.file,
+        uploadUrl: state.uploadUrl,
+        uploadFileField: 'avatar',
+        uploadFormData: extra,
+        outputOptions: { width: 32, height: 32 },
+        onChanged: () => events.push('changed'),
+        onCancel: () => events.push('cancel'),
+        onSubmit: () => events.push('submit'),
+        onUploading: () => events.push('uploading'),
+        onCompleted: () => events.push('completed'),
+        onUploaded: value => { uploaded = value; events.push('uploaded') },
+        onError: value => { error = value; events.push('error') },
+      })
+    },
+  }).mount('#app')
+  const open = async () => {
+    state.show = true
+    await waitFor(() => app.$refs.cropper.cropper?.ready && document.querySelector('.cropper-container'), 'Cropper never became ready')
+    assert(state.show === false, 'v-model did not reset')
+  }
+  await open()
+  const overlay = document.querySelector('.avatar-cropper-overlay')
+  assert(getComputedStyle(overlay).position === 'fixed', 'Overlay CSS missing')
+  assert(getComputedStyle(overlay).display === 'flex', 'Overlay layout CSS missing')
+  assert(getComputedStyle(document.querySelector('.cropper-container')).position === 'relative', 'Cropper CSS missing')
+  document.querySelector('.avatar-cropper-footer button').click()
+  await waitFor(() => !document.querySelector('.avatar-cropper-overlay'), 'Cancel did not hide overlay')
+  assert(events.join(',') === 'changed,cancel', 'Unexpected cancel event order: ' + events)
+  events.length = 0
+  state.file = new File(['invalid'], 'invalid.txt', { type: 'text/plain' })
+  state.show = true
+  await waitFor(() => error, 'Invalid MIME was not rejected')
+  assert(error.type === 'user' && !document.querySelector('.avatar-cropper-overlay'), 'Invalid MIME handling changed')
+  error = undefined
+  events.length = 0
+  state.file = goodFile
+  await open()
+  document.querySelectorAll('.avatar-cropper-footer button')[1].click()
+  await waitFor(() => uploaded || error, 'Upload did not complete')
+  assert(!error, 'Upload failed: ' + JSON.stringify(error))
+  assert(events.join(',') === 'changed,submit,uploading,completed,uploaded', 'Unexpected upload event order: ' + events)
+  assert(uploaded.response.ok, 'HTTP upload failed')
+  assert(uploaded.form.get('purpose') === 'avatar', 'Custom form data missing')
+  const result = uploaded.form.get('avatar')
+  assert(result.name === 'avatar.original.png' && result.type === 'image/png', 'Output filename or MIME changed')
+  const image = await createImageBitmap(result)
+  assert(image.width === 32 && image.height === 32, 'Unexpected cropped dimensions')
+  image.close()
+  assert(!document.querySelector('.avatar-cropper-overlay'), 'Submit did not close overlay')
+  await report({ ok: true, bundle, checks: ['v-model', 'cropper ready', 'overlay styles', 'cancel', 'invalid MIME', 'multipart upload', 'event order', 'filename', '32x32 crop'] })
+} catch (error) {
+  await report({ ok: false, error: String(error?.stack || error) })
+}
+</script>

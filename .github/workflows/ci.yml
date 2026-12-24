@@ -1,0 +1,198 @@
+name: CI
+
+on:
+  push:
+    branches: [master, 'maintenance/**']
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24', '26']
+        manager: [npm, yarn]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Install from committed npm lockfile
+        if: matrix.manager == 'npm'
+        run: |
+          # npm can rewrite an existing Yarn v1 lockfile even during npm ci.
+          # Validate the npm dependency graph in isolation; the Yarn jobs
+          # independently validate the original Yarn lockfile.
+          lock_dir="$(mktemp -d)"
+          mv yarn.lock "$lock_dir/yarn.lock"
+          trap 'mv "$lock_dir/yarn.lock" yarn.lock; rmdir "$lock_dir"' EXIT
+          npm ci
+          test ! -e yarn.lock
+          git diff --exit-code -- package.json package-lock.json
+      - name: Install from committed Yarn lockfile
+        if: matrix.manager == 'yarn'
+        run: npx --yes --package=yarn@1.22.22 -- yarn install --frozen-lockfile --non-interactive
+      - name: Build and lint (npm)
+        if: matrix.manager == 'npm'
+        run: npm test
+      - name: Build and lint (Yarn)
+        if: matrix.manager == 'yarn'
+        run: npx --yes --package=yarn@1.22.22 -- yarn test
+      - name: Browser behavior regression (local HTTP only)
+        run: |
+          NODE_ENV=development ./node_modules/.bin/rollup -c
+          python3 tests/browser.py
+      - name: Verify package contents and lockfiles
+        run: |
+          test -s dist/avatar-cropper.esm.js
+          test -s dist/avatar-cropper.umd.js
+          grep -q '@license mime (MIT)' dist/avatar-cropper.esm.js
+          grep -q '@license mime (MIT)' dist/avatar-cropper.umd.js
+          git diff --exit-code -- package.json package-lock.json yarn.lock
+          npm pack --dry-run --ignore-scripts
+      - name: Audit production dependencies (npm)
+        if: matrix.manager == 'npm'
+        run: npm audit --omit=dev
+      - name: Audit all dependencies (npm)
+        if: matrix.manager == 'npm'
+        run: npm audit
+      - name: Audit production dependencies (Yarn)
+        if: matrix.manager == 'yarn'
+        run: npx --yes --package=yarn@1.22.22 -- yarn audit --groups dependencies
+      - name: Audit all dependencies (Yarn)
+        if: matrix.manager == 'yarn'
+        run: npx --yes --package=yarn@1.22.22 -- yarn audit
+      - name: Verify lockfiles remain unchanged after audits
+        run: git diff --exit-code -- package.json package-lock.json yarn.lock
+
+      - name: Production UMD browser regression (local HTTP only)
+        run: python3 tests/browser.py --bundle production-umd
+
+      - name: Verify documented package exports (Node consumers)
+        run: node tests/package-exports.mjs
+
+      - name: Install and test the packed package in an isolated consumer
+        shell: bash
+        run: |
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          npm pack --ignore-scripts --pack-destination "$scratch"
+          tarballs=("$scratch"/*.tgz)
+          test "${#tarballs[@]}" -eq 1
+          test -f "${tarballs[0]}"
+          mkdir "$scratch/consumer"
+          cp tests/package-exports.mjs "$scratch/consumer/"
+          (
+            cd "$scratch/consumer"
+            npm init -y
+            npm install --ignore-scripts --no-fund --no-audit "${tarballs[0]}"
+            node package-exports.mjs
+            npm audit --omit=dev
+          )
+          git diff --exit-code -- package.json package-lock.json yarn.lock
+
+  historical-consumer:
+    name: Historical Node ${{ matrix.node }} consumer
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['10', '12', '14', '16', '18', '20']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Build and prepare published and candidate consumer packages
+        shell: bash
+        run: |
+          lock_dir="$(mktemp -d)"
+          mv yarn.lock "$lock_dir/yarn.lock"
+          trap 'mv "$lock_dir/yarn.lock" yarn.lock; rmdir "$lock_dir"' EXIT
+          npm ci
+          npm run build
+          scratch="$RUNNER_TEMP/avatar-consumers"
+          mkdir -p "$scratch/baseline" "$scratch/candidate"
+          npm pack --ignore-scripts --pack-destination "$scratch"
+          tarballs=("$scratch"/*.tgz)
+          test "${#tarballs[@]}" -eq 1
+          (
+            cd "$scratch/baseline"
+            npm init -y
+            npm install --ignore-scripts --no-fund --no-audit vue-avatar-cropper@6.1.1
+            npm ls --all
+          )
+          # A clean published install fails before reaching its other imports.
+          # Keep that baseline intact and probe a separate consumer that already
+          # has Babel runtime, as many applications do.
+          cp -a "$scratch/baseline" "$scratch/baseline-with-babel"
+          (
+            cd "$scratch/baseline-with-babel"
+            npm install --ignore-scripts --no-fund --no-audit @babel/runtime@7
+            npm ls --all
+          )
+          (
+            cd "$scratch/candidate"
+            npm init -y
+            npm install --ignore-scripts --no-fund --no-audit "${tarballs[0]}"
+            npm ls --all
+          )
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Compare actual CommonJS loading with the published version
+        shell: bash
+        run: |
+          node --version
+          scratch="$RUNNER_TEMP/avatar-consumers"
+          probe="var p = require('vue-avatar-cropper'); var a = require('assert'); a.strictEqual(typeof p.install, 'function'); a.strictEqual(p.methods.getFilename.call({fileName: 'avatar.original.png'}, {type: 'image/png'}), 'avatar.original.png');"
+          baseline=0
+          baseline_with_babel=0
+          candidate=0
+          (cd "$scratch/baseline" && node -e "$probe") || baseline=$?
+          (cd "$scratch/baseline-with-babel" && node -e "$probe") || baseline_with_babel=$?
+          (cd "$scratch/candidate" && node -e "$probe") || candidate=$?
+          printf 'Published 6.1.1 exit: %s; published with Babel runtime exit: %s; candidate exit: %s\n' "$baseline" "$baseline_with_babel" "$candidate"
+          # Expose existing failures as well as regressions; do not silently
+          # treat a failed declared-runtime compatibility check as success.
+          test "$candidate" -eq 0
+
+      - name: Install with the historical runtime's own npm
+        shell: bash
+        run: |
+          node --version
+          npm --version
+          scratch="$RUNNER_TEMP/avatar-consumers"
+          tarballs=("$scratch"/*.tgz)
+          test "${#tarballs[@]}" -eq 1
+          mkdir "$scratch/native-npm"
+          cd "$scratch/native-npm"
+          npm init -y
+          # npm 6 and older do not auto-install peer dependencies.
+          # Install the documented minimum Vue peer explicitly on every runtime.
+          npm install --ignore-scripts --no-audit --no-fund vue@3.2.21 "${tarballs[0]}"
+          npm ls --depth=0
+          node -e "var a = require('assert'); var p = require('vue-avatar-cropper'); a.strictEqual(require('vue/package.json').version, '3.2.21'); a.strictEqual(typeof p.install, 'function'); a.strictEqual(p.methods.getFilename.call({fileName: 'avatar.original.png'}, {type: 'image/png'}), 'avatar.original.png');"
+
+  release-dry-run:
+    name: Release package dry run (no credentials)
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/publish.yml
+    with:
+      dry_run: true
